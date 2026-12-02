@@ -1137,39 +1137,6 @@ async def forward_stream(reader, writer, target_port, is_ohp=False):
         try: writer.close()
         except Exception: pass
 
-class DNSForwarderProtocol(asyncio.DatagramProtocol):
-    def connection_made(self, transport):
-        self.transport = transport
-        # simpan referensi task agar tak di-GC sebelum selesai (pitfall asyncio terdokumentasi)
-        self._tasks = set()
-
-    def datagram_received(self, data, addr):
-        task = asyncio.create_task(self.handle_dns(data, addr))
-        # buang dari set begitu selesai agar set tak tumbuh tanpa batas
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
-
-    async def handle_dns(self, data, client_addr):
-        loop = asyncio.get_running_loop()
-        try:
-            on_reply = loop.create_future()
-            class UpstreamProto(asyncio.DatagramProtocol):
-                def datagram_received(self, d, a):
-                    if not on_reply.done():
-                        on_reply.set_result(d)
-            t = None
-            try:
-                t, _ = await loop.create_datagram_endpoint(UpstreamProto, remote_addr=("1.1.1.1", 53))
-                t.sendto(data)
-                reply = await asyncio.wait_for(on_reply, timeout=3.0)
-                self.transport.sendto(reply, client_addr)
-            finally:
-                # tutup socket upstream di SEMUA jalur (termasuk timeout) agar tak bocor FD
-                if t is not None:
-                    t.close()
-        except Exception:
-            pass
-
 async def main():
     servers = []
     for port, ohp in ((9080, True), (9088, True), (1194, False), (1080, False),
@@ -1178,12 +1145,9 @@ async def main():
             servers.append(await asyncio.start_server(lambda r, w, o=ohp: forward_stream(r, w, 90, o), "0.0.0.0", port))
         except Exception:
             pass
-    loop = asyncio.get_running_loop()
-    for up in (5300,):
-        try:
-            await loop.create_datagram_endpoint(lambda: DNSForwarderProtocol(), local_addr=("0.0.0.0", up))
-        except Exception:
-            pass
+    # UDP :5300 milik slowdns.service. Dulu proto-daemons ikut bind di sini
+    # sebagai forwarder DNS; hasilnya rebutan socket — kalau proto-daemons menang,
+    # slowdns-server mati "bind: address already in use" dan SlowDNS total mati.
     await asyncio.Event().wait()
 
 if __name__ == "__main__":
@@ -6241,7 +6205,7 @@ async def cb_sd_regenservice(cb: CallbackQuery):
         unit = (
             "[Unit]\nDescription=SlowDNS dnstt Server\nAfter=network.target\n\n"
             "[Service]\n"
-            f"ExecStart=/usr/local/bin/slowdns-server -udp :5300 -privkey-file /etc/slowdns/server.key -domain ns-{dom} -upstream 127.0.0.1:10015\n"
+            f"ExecStart=/usr/local/bin/slowdns-server -udp :5300 -privkey-file /etc/slowdns/server.key -mtu 1232 ns-{dom} 127.0.0.1:10015\n"
             "Restart=on-failure\nRestartSec=3\n\n"
             "[Install]\nWantedBy=multi-user.target\n"
         )
@@ -11122,7 +11086,7 @@ After=network.target vpn-ws-bridge.service
 Wants=vpn-ws-bridge.service
 
 [Service]
-ExecStart=/usr/local/bin/dnstt-server -udp :5300 -privkey-file /etc/slowdns/server.key -mtu 1232 -domain ns-${DOMAIN} -upstream 127.0.0.1:10015
+ExecStart=/usr/local/bin/slowdns-server -udp :5300 -privkey-file /etc/slowdns/server.key -mtu 1232 ns-${DOMAIN} 127.0.0.1:10015
 Restart=on-failure
 RestartSec=3
 
@@ -11162,12 +11126,24 @@ WantedBy=multi-user.target
 UDPGWSVCEOF
 fi
 # --- ZiVPN UDP proxy (:5667) + cert self-signed 10 tahun ---
+# Wajib: vpn_engine.zivpn_add_user() dipanggil tiap buat akun SSH, dan
+# iptables me-redirect 6000:19999 -> 5667. Tanpa blok ini akun SSH "sukses"
+# tapi ZiVPN tak pernah melayani.
 mkdir -p /etc/zivpn
-ZAR="amd64"; case "$(uname -m)" in aarch64|arm64) ZAR="arm64";; esac
-_ZVURL="https://github.com/zahidbd2/udp-zivpn/releases/download/udp-zivpn_1.4.9/udp-zivpn-linux-${ZAR}"
-wget -qO /usr/local/bin/zivpn "$_ZVURL" >/dev/null 2>&1 || \
-  wget -qO /usr/local/bin/zivpn "https://gh-proxy.com/$_ZVURL" >/dev/null 2>&1 || true
-chmod +x /usr/local/bin/zivpn 2>/dev/null || true
+if ! head -c4 /usr/local/bin/zivpn 2>/dev/null | grep -q $'\x7fELF'; then
+    rm -f /usr/local/bin/zivpn
+    ZAR="amd64"; case "$(uname -m)" in aarch64|arm64) ZAR="arm64";; esac
+    _ZVURL="https://github.com/zahidbd2/udp-zivpn/releases/download/udp-zivpn_1.4.9/udp-zivpn-linux-${ZAR}"
+    wget -qO /usr/local/bin/zivpn "$_ZVURL" >/dev/null 2>&1 || \
+      wget -qO /usr/local/bin/zivpn "https://gh-proxy.com/$_ZVURL" >/dev/null 2>&1 || true
+    # wget -qO pada 404 menulis HTML error: tolak bila bukan ELF.
+    if ! head -c4 /usr/local/bin/zivpn 2>/dev/null | grep -q $'\x7fELF'; then
+        rm -f /usr/local/bin/zivpn
+        echo "  !! ZiVPN gagal diunduh — akun SSH tetap dibuat, ZiVPN nonaktif"
+    else
+        chmod +x /usr/local/bin/zivpn
+    fi
+fi
 if [[ ! -s /etc/zivpn/zivpn.key || ! -s /etc/zivpn/zivpn.crt ]]; then
     openssl req -new -newkey rsa:2048 -days 3650 -nodes -x509 \
         -subj "/C=ID/ST=Jakarta/L=Jakarta/O=VPN/CN=zivpn" \
@@ -11200,7 +11176,7 @@ LimitNOFILE=65535
 WantedBy=multi-user.target
 ZVSVC
 systemctl daemon-reload
-systemctl enable --now zivpn >/dev/null 2>&1 || true
+if [[ -x /usr/local/bin/zivpn ]]; then systemctl enable --now zivpn >/dev/null 2>&1 || true; fi
 # --- iptables NAT rules (urut agar 5300 & 53 aman dari catch-all) ---
 cat > /etc/iptables/apply-slowdns-udp.sh <<IPTEOF
 #!/bin/bash
@@ -11212,7 +11188,7 @@ iptables -t nat -A PREROUTING -i "\$IFACE" -p udp --dport 53 -j REDIRECT --to-po
 # ZiVPN UDP: 6000:19999 -> :5667 (WAJIB sebelum catch-all 1:65535 -> 36712)
 iptables -C INPUT -p udp --dport 5667 -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -p udp --dport 5667 -j ACCEPT
 iptables -C INPUT -p udp --dport 6000:19999 -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -p udp --dport 6000:19999 -j ACCEPT
-iptables -C -t nat -A PREROUTING -i "\$IFACE" -p udp --dport 6000:19999 -j REDIRECT --to-ports 5667 2>/dev/null || iptables -t nat -A PREROUTING -i "\$IFACE" -p udp --dport 6000:19999 -j REDIRECT --to-ports 5667
+iptables -t nat -C PREROUTING -i "\$IFACE" -p udp --dport 6000:19999 -j REDIRECT --to-ports 5667 2>/dev/null || iptables -t nat -I PREROUTING 1 -i "\$IFACE" -p udp --dport 6000:19999 -j REDIRECT --to-ports 5667
 iptables -t nat -A PREROUTING -i "\$IFACE" -p udp --dport 1:65535 -j REDIRECT --to-ports 36712
 # FIX: izinkan INPUT UDP untuk 5300/53/36712 (chain INPUT beda dari NAT;
 # tanpa ini paket ke 36712 bisa diblok policy INPUT default-DROP)
@@ -11246,6 +11222,8 @@ else
 fi
 
 ufw allow 22/tcp >/dev/null 2>&1 || true
+ufw allow 5667/udp >/dev/null 2>&1 || true
+ufw allow 6000:19999/udp >/dev/null 2>&1 || true
 ufw allow 53/udp >/dev/null 2>&1 || true
 ufw allow 53/tcp >/dev/null 2>&1 || true
 ufw allow 80/tcp >/dev/null 2>&1 || true
@@ -11267,7 +11245,7 @@ ufw allow 5300/tcp >/dev/null 2>&1 || true
 ufw allow 36712/udp >/dev/null 2>&1 || true
 ufw allow 6000:19999/udp >/dev/null 2>&1 || true
 ufw allow 7100:7600/tcp >/dev/null 2>&1 || true
-ufw allow 7300/tcp >/dev/null 2>&1 || true
+ufw allow 7300/udp >/dev/null 2>&1 || true
 ufw allow 2096/tcp >/dev/null 2>&1 || true
 ufw allow 9080/tcp >/dev/null 2>&1 || true
 ufw allow 9088/tcp >/dev/null 2>&1 || true
@@ -12144,7 +12122,6 @@ for _BINCHK in slowdns-server udpgw udp-custom; do
     fi
 done
 # --- systemd-resolved: matikan agar :53 bebas ---
-# --- systemd-resolved: matikan agar :53 bebas ---
 systemctl stop systemd-resolved 2>/dev/null || true
 systemctl disable systemd-resolved 2>/dev/null || true
 # JANGAN timpa resolv.conf: preflight sudah menyiapkannya, dan mirror internal
@@ -12175,6 +12152,20 @@ cat > /etc/udp/config.json <<'UDPJSON'
   "auth": { "mode": "passwords" }
 }
 UDPJSON
+# --- Free port 53: matikan DNSStubListener agar tidak bentrok dengan slowdns ---
+if systemctl list-unit-files 2>/dev/null | grep -q '^systemd-resolved.service'; then
+    mkdir -p /etc/systemd/resolved.conf.d
+    cat > /etc/systemd/resolved.conf.d/10-slowdns.conf <<EOF53
+[Resolve]
+DNSStubListener=no
+EOF53
+    systemctl daemon-reload
+    systemctl restart systemd-resolved 2>/dev/null || systemctl stop systemd-resolved 2>/dev/null || true
+    systemctl disable systemd-resolved 2>/dev/null || true
+fi
+if [ -f /etc/systemd/resolved.conf ]; then
+    sed -i 's/^#*[[:space:]]*DNSStubListener=.*/DNSStubListener=no/' /etc/systemd/resolved.conf 2>/dev/null || true
+fi
 # --- slowdns.service (dnstt bind :5300, target dropbear :90) ---
 cat > /etc/systemd/system/slowdns.service <<SDSVCEOF
 [Unit]
@@ -12183,7 +12174,7 @@ After=network.target vpn-ws-bridge.service
 Wants=vpn-ws-bridge.service
 
 [Service]
-ExecStart=/usr/local/bin/dnstt-server -udp :5300 -privkey-file /etc/slowdns/server.key -mtu 1232 -domain ns-${DOMAIN} -upstream 127.0.0.1:10015
+ExecStart=/usr/local/bin/slowdns-server -udp :5300 -privkey-file /etc/slowdns/server.key -mtu 1232 ns-${DOMAIN} 127.0.0.1:10015
 Restart=on-failure
 RestartSec=3
 
@@ -12222,6 +12213,57 @@ RestartSec=3
 WantedBy=multi-user.target
 UDPGWSVCEOF
 fi
+# --- ZiVPN UDP proxy (:5667) + cert self-signed 10 tahun ---
+# Wajib: vpn_engine.zivpn_add_user() dipanggil tiap buat akun SSH, dan
+# iptables me-redirect 6000:19999 -> 5667. Tanpa blok ini akun SSH "sukses"
+# tapi ZiVPN tak pernah melayani.
+mkdir -p /etc/zivpn
+if ! head -c4 /usr/local/bin/zivpn 2>/dev/null | grep -q $'\x7fELF'; then
+    rm -f /usr/local/bin/zivpn
+    ZAR="amd64"; case "$(uname -m)" in aarch64|arm64) ZAR="arm64";; esac
+    _ZVURL="https://github.com/zahidbd2/udp-zivpn/releases/download/udp-zivpn_1.4.9/udp-zivpn-linux-${ZAR}"
+    wget -qO /usr/local/bin/zivpn "$_ZVURL" >/dev/null 2>&1 || \
+      wget -qO /usr/local/bin/zivpn "https://gh-proxy.com/$_ZVURL" >/dev/null 2>&1 || true
+    # wget -qO pada 404 menulis HTML error: tolak bila bukan ELF.
+    if ! head -c4 /usr/local/bin/zivpn 2>/dev/null | grep -q $'\x7fELF'; then
+        rm -f /usr/local/bin/zivpn
+        echo "  !! ZiVPN gagal diunduh — akun SSH tetap dibuat, ZiVPN nonaktif"
+    else
+        chmod +x /usr/local/bin/zivpn
+    fi
+fi
+if [[ ! -s /etc/zivpn/zivpn.key || ! -s /etc/zivpn/zivpn.crt ]]; then
+    openssl req -new -newkey rsa:2048 -days 3650 -nodes -x509 \
+        -subj "/C=ID/ST=Jakarta/L=Jakarta/O=VPN/CN=zivpn" \
+        -keyout /etc/zivpn/zivpn.key -out /etc/zivpn/zivpn.crt >/dev/null 2>&1 || true
+fi
+cat > /etc/zivpn/config.json <<'ZVJSON'
+{
+  "listen": ":5667",
+  "cert": "/etc/zivpn/zivpn.crt",
+  "key": "/etc/zivpn/zivpn.key",
+  "obfs": "zivpn",
+  "auth": { "mode": "passwords", "config": ["zivpn"] }
+}
+ZVJSON
+cat > /etc/systemd/system/zivpn.service <<'ZVSVC'
+[Unit]
+Description=ZiVPN UDP Server
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/etc/zivpn
+ExecStart=/usr/local/bin/zivpn server -c /etc/zivpn/config.json
+Restart=always
+RestartSec=3
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target
+ZVSVC
+systemctl daemon-reload
 # --- iptables NAT rules (urut agar 5300 & 53 aman dari catch-all) ---
 cat > /etc/iptables/apply-slowdns-udp.sh <<IPTEOF
 #!/bin/bash
@@ -12233,7 +12275,7 @@ iptables -t nat -A PREROUTING -i "\$IFACE" -p udp --dport 53 -j REDIRECT --to-po
 # ZiVPN UDP: 6000:19999 -> :5667 (WAJIB sebelum catch-all 1:65535 -> 36712)
 iptables -C INPUT -p udp --dport 5667 -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -p udp --dport 5667 -j ACCEPT
 iptables -C INPUT -p udp --dport 6000:19999 -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -p udp --dport 6000:19999 -j ACCEPT
-iptables -C -t nat -A PREROUTING -i "\$IFACE" -p udp --dport 6000:19999 -j REDIRECT --to-ports 5667 2>/dev/null || iptables -t nat -A PREROUTING -i "\$IFACE" -p udp --dport 6000:19999 -j REDIRECT --to-ports 5667
+iptables -t nat -C PREROUTING -i "\$IFACE" -p udp --dport 6000:19999 -j REDIRECT --to-ports 5667 2>/dev/null || iptables -t nat -I PREROUTING 1 -i "\$IFACE" -p udp --dport 6000:19999 -j REDIRECT --to-ports 5667
 iptables -t nat -A PREROUTING -i "\$IFACE" -p udp --dport 1:65535 -j REDIRECT --to-ports 36712
 # FIX: izinkan INPUT UDP untuk 5300/53/36712 (chain INPUT beda dari NAT;
 # tanpa ini paket ke 36712 bisa diblok policy INPUT default-DROP)
@@ -12259,6 +12301,7 @@ WantedBy=multi-user.target
 IPTSVC
 systemctl daemon-reload
 systemctl enable --now slowdns udpgw iptables-restore >/dev/null 2>&1 || true
+if [[ -x /usr/local/bin/zivpn ]]; then systemctl enable --now zivpn >/dev/null 2>&1 || true; fi
 if [[ -x /usr/local/bin/udp-custom ]] && head -c4 /usr/local/bin/udp-custom 2>/dev/null | grep -q $'\x7fELF'; then
     systemctl enable --now udp-custom >/dev/null 2>&1 || true
 else
@@ -12266,6 +12309,9 @@ else
 fi
 
 ufw allow 22/tcp >/dev/null 2>&1 || true
+ufw allow 2095/tcp >/dev/null 2>&1 || true
+ufw allow 5667/udp >/dev/null 2>&1 || true
+ufw allow 6000:19999/udp >/dev/null 2>&1 || true
 ufw allow 53/udp >/dev/null 2>&1 || true
 ufw allow 53/tcp >/dev/null 2>&1 || true
 ufw allow 80/tcp >/dev/null 2>&1 || true
@@ -12285,7 +12331,7 @@ ufw allow 5300/udp >/dev/null 2>&1 || true
 ufw allow 5300/tcp >/dev/null 2>&1 || true
 ufw allow 36712/udp >/dev/null 2>&1 || true
 ufw allow 7100:7600/tcp >/dev/null 2>&1 || true
-ufw allow 7300/tcp >/dev/null 2>&1 || true
+ufw allow 7300/udp >/dev/null 2>&1 || true
 ufw allow 2096/tcp >/dev/null 2>&1 || true
 ufw allow 9080/tcp >/dev/null 2>&1 || true
 ufw allow 9088/tcp >/dev/null 2>&1 || true
