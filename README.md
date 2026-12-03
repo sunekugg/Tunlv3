@@ -16,6 +16,10 @@ auto-SSL, dan bot Telegram sebagai panel kontrol.
 
 ## Persyaratan
 - VPS baru (fresh), akses **root**
+- **Arsitektur amd64/x86_64**. Arm64 didukung sebagian: bot, SSH, Xray, Nginx,
+  OpenVPN, dan ZiVPN terpasang, tetapi **SlowDNS, UDP-Custom, dan UDPGW tidak**
+  karena binari arm64-nya tidak tersedia di upstream (semua 404). Installer
+  melewati ketiganya dengan pesan jelas, tidak gagal senyap.
 - Domain sudah diarahkan: **A record → IP VPS**, dan **NS delegasi** untuk SlowDNS
   (subdomain `ns-<domain>` harus menunjuk ke IP VPS yang sama)
 - Bot Token Telegram (dari @BotFather)
@@ -125,7 +129,8 @@ Khusus VPS lokal (master). ZiVPN tak dikelola di VPS remote.
 ## Uji
 Semua test membaca isi repo (bukan state VPS), jadi jalan di mana saja:
 ```bash
-python3 tests/test_installer.py               # 8 cek statis installer
+python3 tests/test_installer.py               # 9 cek statis installer
+node tests/test_arch_guard.js                 # guard amd64/arm64 tanpa install
 python3 tests/diag_wireformat.py <host> <domain> [port]
 python3 tests/diag_mtu.py <domain> [host] [port]
 ```

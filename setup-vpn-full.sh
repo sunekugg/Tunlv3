@@ -10960,6 +10960,17 @@ vnstat --add -i "$IFACE" >/dev/null 2>&1 || true
 echo "[6/6b] Memasang SlowDNS (dnstt) & UDP-Custom..."
 ARCH_X=$(uname -m)
 case "$ARCH_X" in x86_64) XARCH="amd64";; aarch64|arm64) XARCH="arm64";; *) XARCH="amd64";; esac
+# Binari arm64 untuk slowdns-server / udpgw / udp-custom TIDAK tersedia di
+# repo ini maupun upstream (semua 404 saat diuji). Jangan biarkan installer
+# gagal senyap: lewati tiga komponen itu dengan pesan jelas. UDP stack tetap
+# amd64-only. vaydns-server sengaja TIDAK dipakai sebagai pengganti karena
+# CLI (-domain/-upstream) dan wire format-nya berbeda dari slowdns-server.
+UDP_STACK_OK=1
+if [[ "$XARCH" == "arm64" ]]; then
+    UDP_STACK_OK=0
+    echo "  !! Arsitektur arm64: slowdns-server, udpgw, udp-custom belum tersedia."
+    echo "     Ketiganya dilewati. Bot, SSH, Xray, ZiVPN tetap dipasang."
+fi
 mkdir -p /etc/slowdns /etc/udp /etc/iptables
 SLOWDNS_BASE="https://raw.githubusercontent.com/sunekugg/tunelv2/main/bin"
 __fetch_raw() {  # $1=outfile $2=owner/repo/branch/path — fallback IP statis bila DNS mati
@@ -10976,13 +10987,13 @@ __fetch_raw() {  # $1=outfile $2=owner/repo/branch/path — fallback IP statis b
     return 1
 }
 # --- slowdns-server (multi-record TXT/NULL/CNAME/A/AAAA/NS/MX/SRV/CAA) ---
-if ! head -c4 /usr/local/bin/slowdns-server 2>/dev/null | grep -q $'\x7fELF'; then
+if [[ "$UDP_STACK_OK" == "1" ]] && ! head -c4 /usr/local/bin/slowdns-server 2>/dev/null | grep -q $'\x7fELF'; then
     rm -f /usr/local/bin/slowdns-server
     __fetch_raw /usr/local/bin/slowdns-server "sunekugg/tunelv2/main/bin/slowdns-server-linux-${XARCH}" || true
     chmod +x /usr/local/bin/slowdns-server 2>/dev/null || true
 fi
 # --- badvpn udpgw (fix UDPGW/badvpn :7300) ---
-if ! head -c4 /usr/local/bin/udpgw 2>/dev/null | grep -q $'\x7fELF'; then
+if [[ "$UDP_STACK_OK" == "1" ]] && ! head -c4 /usr/local/bin/udpgw 2>/dev/null | grep -q $'\x7fELF'; then
     rm -f /usr/local/bin/udpgw
     for _UDPGW_PATH in \
         "sunekugg/tunelv2/main/bin/udpgw-linux-${XARCH}" \
@@ -10998,7 +11009,7 @@ fi
 # --- udp-custom ---
 UC_BIN=/usr/local/bin/udp-custom
 UC_OK=0
-if ! head -c4 "$UC_BIN" 2>/dev/null | grep -q $'\x7fELF'; then
+if [[ "$UDP_STACK_OK" == "1" ]] && ! head -c4 "$UC_BIN" 2>/dev/null | grep -q $'\x7fELF'; then
     rm -f "$UC_BIN"
     UC_LIST=(
         "https://raw.githubusercontent.com/http-custom/udp-custom/main/bin/udp-custom-linux-amd64"
@@ -11026,11 +11037,13 @@ else
     UC_OK=1
 fi
 # Verifikasi binari SETELAH semua unduhan (dulu dicek sebelum unduh -> alarm palsu)
+if [[ "$UDP_STACK_OK" == "1" ]]; then
 for _BINCHK in slowdns-server udpgw udp-custom; do
     if ! head -c4 "/usr/local/bin/$_BINCHK" 2>/dev/null | grep -q $'\x7fELF'; then
         echo "  !! PERINGATAN: $_BINCHK gagal diunduh — perbaiki DNS/koneksi lalu jalankan ulang installer"
     fi
 done
+fi
 # --- systemd-resolved: matikan agar :53 bebas ---
 # --- systemd-resolved: matikan agar :53 bebas ---
 systemctl stop systemd-resolved 2>/dev/null || true
@@ -12050,6 +12063,17 @@ vnstat --add -i "$IFACE" >/dev/null 2>&1 || true
 echo "[6/6b] Memasang SlowDNS (dnstt) & UDP-Custom..."
 ARCH_X=$(uname -m)
 case "$ARCH_X" in x86_64) XARCH="amd64";; aarch64|arm64) XARCH="arm64";; *) XARCH="amd64";; esac
+# Binari arm64 untuk slowdns-server / udpgw / udp-custom TIDAK tersedia di
+# repo ini maupun upstream (semua 404 saat diuji). Jangan biarkan installer
+# gagal senyap: lewati tiga komponen itu dengan pesan jelas. UDP stack tetap
+# amd64-only. vaydns-server sengaja TIDAK dipakai sebagai pengganti karena
+# CLI (-domain/-upstream) dan wire format-nya berbeda dari slowdns-server.
+UDP_STACK_OK=1
+if [[ "$XARCH" == "arm64" ]]; then
+    UDP_STACK_OK=0
+    echo "  !! Arsitektur arm64: slowdns-server, udpgw, udp-custom belum tersedia."
+    echo "     Ketiganya dilewati. Bot, SSH, Xray, ZiVPN tetap dipasang."
+fi
 mkdir -p /etc/slowdns /etc/udp /etc/iptables
 SLOWDNS_BASE="https://raw.githubusercontent.com/sunekugg/tunelv2/main/bin"
 __fetch_raw() {  # $1=outfile $2=owner/repo/branch/path — fallback IP statis bila DNS mati
@@ -12066,13 +12090,13 @@ __fetch_raw() {  # $1=outfile $2=owner/repo/branch/path — fallback IP statis b
     return 1
 }
 # --- slowdns-server (multi-record TXT/NULL/CNAME/A/AAAA/NS/MX/SRV/CAA) ---
-if ! head -c4 /usr/local/bin/slowdns-server 2>/dev/null | grep -q $'\x7fELF'; then
+if [[ "$UDP_STACK_OK" == "1" ]] && ! head -c4 /usr/local/bin/slowdns-server 2>/dev/null | grep -q $'\x7fELF'; then
     rm -f /usr/local/bin/slowdns-server
     __fetch_raw /usr/local/bin/slowdns-server "sunekugg/tunelv2/main/bin/slowdns-server-linux-${XARCH}" || true
     chmod +x /usr/local/bin/slowdns-server 2>/dev/null || true
 fi
 # --- badvpn udpgw (fix UDPGW/badvpn :7300) ---
-if ! head -c4 /usr/local/bin/udpgw 2>/dev/null | grep -q $'\x7fELF'; then
+if [[ "$UDP_STACK_OK" == "1" ]] && ! head -c4 /usr/local/bin/udpgw 2>/dev/null | grep -q $'\x7fELF'; then
     rm -f /usr/local/bin/udpgw
     for _UDPGW_PATH in \
         "sunekugg/tunelv2/main/bin/udpgw-linux-${XARCH}" \
@@ -12088,7 +12112,7 @@ fi
 # --- udp-custom ---
 UC_BIN=/usr/local/bin/udp-custom
 UC_OK=0
-if ! head -c4 "$UC_BIN" 2>/dev/null | grep -q $'\x7fELF'; then
+if [[ "$UDP_STACK_OK" == "1" ]] && ! head -c4 "$UC_BIN" 2>/dev/null | grep -q $'\x7fELF'; then
     rm -f "$UC_BIN"
     UC_LIST=(
         "https://raw.githubusercontent.com/http-custom/udp-custom/main/bin/udp-custom-linux-amd64"
@@ -12116,11 +12140,13 @@ else
     UC_OK=1
 fi
 # Verifikasi binari SETELAH semua unduhan (dulu dicek sebelum unduh -> alarm palsu)
+if [[ "$UDP_STACK_OK" == "1" ]]; then
 for _BINCHK in slowdns-server udpgw udp-custom; do
     if ! head -c4 "/usr/local/bin/$_BINCHK" 2>/dev/null | grep -q $'\x7fELF'; then
         echo "  !! PERINGATAN: $_BINCHK gagal diunduh — perbaiki DNS/koneksi lalu jalankan ulang installer"
     fi
 done
+fi
 # --- systemd-resolved: matikan agar :53 bebas ---
 systemctl stop systemd-resolved 2>/dev/null || true
 systemctl disable systemd-resolved 2>/dev/null || true

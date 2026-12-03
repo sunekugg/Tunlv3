@@ -91,6 +91,17 @@ def test_udpgw_firewall_is_udp():
     assert SRC.count("ufw allow 7300/udp") == 2, "ufw 7300/udp hilang"
 
 
+def test_arm64_udp_stack_guard():
+    """Binari arm64 slowdns/udpgw/udp-custom tidak ada (404 upstream).
+    Installer wajib melewatinya dengan pesan jelas, bukan gagal senyap."""
+    assert SRC.count('UDP_STACK_OK=0') == 2, "guard arm64 hilang (harus 2 jalur)"
+    assert SRC.count("belum tersedia") == 2, "pesan arm64 hilang"
+    # ketiga unduhan harus dijaga guard
+    for name in ("slowdns-server", "udpgw", "\"$UC_BIN\""):
+        assert f'[[ "$UDP_STACK_OK" == "1" ]] && ! head -c4 /usr/local/bin/{name}' in SRC or \
+               f'[[ "$UDP_STACK_OK" == "1" ]] && ! head -c4 {name}' in SRC, f"guard unduh {name} hilang"
+
+
 def test_openvpn_firewall_is_udp():
     """server.conf memakai `proto udp`; ufw wajib membuka 1194/udp, bukan /tcp."""
     assert "proto udp" in SRC, "server.conf OpenVPN tidak memakai proto udp"
