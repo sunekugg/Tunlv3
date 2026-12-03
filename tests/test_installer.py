@@ -91,6 +91,13 @@ def test_udpgw_firewall_is_udp():
     assert SRC.count("ufw allow 7300/udp") == 2, "ufw 7300/udp hilang"
 
 
+def test_openvpn_firewall_is_udp():
+    """server.conf memakai `proto udp`; ufw wajib membuka 1194/udp, bukan /tcp."""
+    assert "proto udp" in SRC, "server.conf OpenVPN tidak memakai proto udp"
+    assert "ufw allow 1194/tcp" not in SRC, "OpenVPN itu UDP, bukan TCP"
+    assert SRC.count("ufw allow 1194/udp") == 2, "ufw 1194/udp hilang (harus 2 jalur)"
+
+
 def test_zivpn_binary_rejects_html_on_404():
     """`wget -qO` pada 404 menulis HTML: harus diverifikasi ELF, bukan chmod buta."""
     idx = SRC.index("# --- ZiVPN UDP proxy")

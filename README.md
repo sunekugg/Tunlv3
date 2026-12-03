@@ -74,7 +74,7 @@ Mengubah token/domain: edit `/etc/vpn-bot/config.env`, lalu
 ## Port yang dibuka (ufw)
 SSH/Dropbear (22, 90), web Xray & Nginx (80, 443, 444, 8080, 8443, 2052, 2053,
 2082, 2083, 2095, 2096, 8880, 9080, 9088), SlowDNS 53 & 5300 (TCP/UDP),
-OpenVPN 1194/tcp, UDP-Custom 36712/udp, **UDPGW 7300/udp**, Squid 3128,
+OpenVPN 1194/udp, UDP-Custom 36712/udp, **UDPGW 7300/udp**, Squid 3128,
 **ZiVPN 5667/udp + 6000–19999/udp**, dan rentang 7100–7600/tcp (OHP).
 
 ## SlowDNS
@@ -125,7 +125,7 @@ Khusus VPS lokal (master). ZiVPN tak dikelola di VPS remote.
 ## Uji
 Semua test membaca isi repo (bukan state VPS), jadi jalan di mana saja:
 ```bash
-python3 tests/test_installer.py               # 7 cek statis installer
+python3 tests/test_installer.py               # 8 cek statis installer
 python3 tests/diag_wireformat.py <host> <domain> [port]
 python3 tests/diag_mtu.py <domain> [host] [port]
 ```

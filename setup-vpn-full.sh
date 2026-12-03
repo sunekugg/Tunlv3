@@ -11239,7 +11239,7 @@ ufw allow 2083/tcp >/dev/null 2>&1 || true
 ufw allow 90/tcp >/dev/null 2>&1 || true
 ufw allow 444/tcp >/dev/null 2>&1 || true
 ufw allow 3128/tcp >/dev/null 2>&1 || true
-ufw allow 1194/tcp >/dev/null 2>&1 || true
+ufw allow 1194/udp >/dev/null 2>&1 || true
 ufw allow 5300/udp >/dev/null 2>&1 || true
 ufw allow 5300/tcp >/dev/null 2>&1 || true
 ufw allow 36712/udp >/dev/null 2>&1 || true
@@ -12326,7 +12326,7 @@ ufw allow 2083/tcp >/dev/null 2>&1 || true
 ufw allow 90/tcp >/dev/null 2>&1 || true
 ufw allow 444/tcp >/dev/null 2>&1 || true
 ufw allow 3128/tcp >/dev/null 2>&1 || true
-ufw allow 1194/tcp >/dev/null 2>&1 || true
+ufw allow 1194/udp >/dev/null 2>&1 || true
 ufw allow 5300/udp >/dev/null 2>&1 || true
 ufw allow 5300/tcp >/dev/null 2>&1 || true
 ufw allow 36712/udp >/dev/null 2>&1 || true
